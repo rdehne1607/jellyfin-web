@@ -38,6 +38,17 @@
                 <span>${ButtonManualLogin}</span>
             </button>
 
+            <button is="emby-button" type="button" class="raised button-submit block btnOAuth hide">
+                <span>${ButtonOAuthSignIn}</span>
+            </button>
+            <div class="oauthPending hide" style="text-align: center; overflow-wrap: anywhere;">
+                <p class="oauthMessage" role="status"></p>
+                <strong class="oauthCode" style="font-size: 1.6em; letter-spacing: .1em;"></strong>
+                <button is="emby-button" type="button" class="raised cancel block btnCancelOAuth">
+                    <span>${ButtonCancel}</span>
+                </button>
+            </div>
+
             <button is="emby-button" type="button" class="raised cancel block btnQuick hide">
                 <span>${ButtonUseQuickConnect}</span>
             </button>

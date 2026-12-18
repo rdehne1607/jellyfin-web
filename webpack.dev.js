@@ -1,6 +1,7 @@
 const { merge } = require('webpack-merge');
 
 const common = require('./webpack.common');
+const localServerDiscovery = require('./scripts/localServerDiscovery');
 
 module.exports = merge(common, {
     // In order for live reload to work we must use "web" as the target not "browserslist"
@@ -19,6 +20,14 @@ module.exports = merge(common, {
     },
     devServer: {
         compress: true,
+        setupMiddlewares(middlewares) {
+            middlewares.unshift({
+                name: 'local-server-discovery',
+                path: '/local-server-discovery',
+                middleware: localServerDiscovery
+            });
+            return middlewares;
+        },
         client: {
             overlay: {
                 errors: true,

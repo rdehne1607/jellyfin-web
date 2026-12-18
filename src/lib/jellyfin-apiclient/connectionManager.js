@@ -12,6 +12,7 @@ import { ConnectionMode } from './connectionMode';
 import { ConnectionState } from './connectionState';
 import { toApi, updateApiClientSdk } from './utils/compat';
 import { createApiClient } from './utils/createApiClient';
+import { discoverServers } from './utils/discoverServers';
 import getServerAddress from './utils/getServerAddress';
 
 const DEFAULT_CONNECTION_TIMEOUT = 20000;
@@ -354,70 +355,10 @@ export default class ConnectionManager {
             return servers;
         };
 
-        self.getAvailableServers = () => {
-            console.debug('[ConnectionManager] Begin getAvailableServers');
-
-            // Clone the array
-            const credentials = credentialProvider.credentials();
-
-            return findServers().then(foundServers => {
-                const servers = credentials.Servers.slice(0);
-                foundServers.forEach(server => {
-                    credentialProvider.addOrUpdateServer(servers, server);
-                });
-
-                servers.sort(sortByAccess);
-                credentials.Servers = servers;
-                credentialProvider.credentials(credentials);
-
-                return servers;
-            });
+        self.getAvailableServers = async () => {
+            const saved = self.getSavedServers();
+            return saved.concat(await discoverServers(saved));
         };
-
-        function findServers() {
-            return new Promise((resolve) => {
-                const onFinish = function (foundServers) {
-                    const servers = foundServers.map((foundServer) => {
-                        const info = {
-                            Id: foundServer.Id,
-                            LocalAddress: convertEndpointAddressToManualAddress(foundServer) || foundServer.Address,
-                            Name: foundServer.Name
-                        };
-                        info.LastConnectionMode = info.ManualAddress ? ConnectionMode.Manual : ConnectionMode.Local;
-                        return info;
-                    });
-                    resolve(servers);
-                };
-
-                if (window && window.NativeShell && typeof window.NativeShell.findServers === 'function') {
-                    window.NativeShell.findServers(1e3).then(onFinish, function () {
-                        onFinish([]);
-                    });
-                } else {
-                    resolve([]);
-                }
-            });
-        }
-
-        function convertEndpointAddressToManualAddress(info) {
-            if (info.Address && info.EndpointAddress) {
-                let address = info.EndpointAddress.split(':')[0];
-
-                // Determine the port, if any
-                const parts = info.Address.split(':');
-                if (parts.length > 1) {
-                    const portString = parts[parts.length - 1];
-
-                    if (!isNaN(parseInt(portString, 10))) {
-                        address += `:${portString}`;
-                    }
-                }
-
-                return normalizeAddress(address);
-            }
-
-            return null;
-        }
 
         self.connectToServers = (servers, options) => {
             console.log(`Begin connectToServers, with ${servers.length} servers`);
@@ -719,9 +660,9 @@ export default class ConnectionManager {
     connect(options) {
         console.log('Begin connect');
 
-        return this.getAvailableServers().then((servers) => {
-            return this.connectToServers(servers, options);
-        });
+        // Reconnect only to explicitly chosen servers. A broadcast reply must
+        // never redirect a saved session or select a new server automatically.
+        return this.connectToServers(this.getSavedServers(), options);
     }
 
     handleMessageReceived(msg) {

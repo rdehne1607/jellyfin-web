@@ -65,6 +65,8 @@ Jellyfin Web is the frontend used for most of the clients available for end user
    npm start
    ```
 
+   Open the printed localhost URL on the development computer. The server picker can discover local Jellyfin servers via UDP port 7359. Choose a server, select **Refresh**, or use **Add Server** to enter a URL manually. The helper accepts only same-origin requests over loopback. Static web builds use a native host's discovery bridge when available. A regular browser serving a static build can still use saved servers and manual entry.
+
 4. Build the client with sourcemaps available.
 
    ```sh

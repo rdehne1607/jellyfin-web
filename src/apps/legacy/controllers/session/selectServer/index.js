@@ -1,6 +1,5 @@
 import escapeHtml from 'escape-html';
 import loading from 'components/loading/loading';
-import { appRouter } from 'components/router/appRouter';
 import layoutManager from 'components/layoutManager';
 import libraryMenu from 'scripts/libraryMenu';
 import appSettings from 'scripts/settings/appSettings';
@@ -20,6 +19,7 @@ import Dashboard from 'utils/dashboard';
 import alert from 'components/alert';
 import { getDefaultBackgroundClass } from 'components/cardbuilder/utils/builder';
 import { ConnectionState, ServerConnections } from 'lib/jellyfin-apiclient';
+import { canDiscoverServers } from 'lib/jellyfin-apiclient/utils/discoverServers';
 
 const enableFocusTransform = !browser.slow && !browser.edge;
 
@@ -28,12 +28,10 @@ function renderSelectServerItems(view, servers) {
         return {
             name: server.Name,
             icon: 'storage',
-            cardType: '',
-            id: server.Id,
-            server: server
+            address: server.Discovered ? server.LocalAddress : ''
         };
     });
-    let html = items.map(function (item) {
+    let html = items.map(function (item, index) {
         // TODO move card creation code to Card component
         const cardImageContainer = '<span class="cardImageIcon material-icons ' + item.icon + '" aria-hidden="true"></span>';
         let cssClass = 'card overflowSquareCard loginSquareCard scalableCard overflowSquareCard-scalable';
@@ -50,7 +48,7 @@ function renderSelectServerItems(view, servers) {
 
         const innerOpening = '<div class="' + cardBoxCssClass + '">';
         let cardContainer = '';
-        cardContainer += '<button raised class="' + cssClass + '" style="display:inline-block;" data-id="' + item.id + '" data-url="' + (item.url || '') + '" data-cardtype="' + item.cardType + '">';
+        cardContainer += '<button raised class="' + cssClass + '" style="display:inline-block;" data-index="' + index + '">';
         cardContainer += innerOpening;
         cardContainer += '<div class="cardScalable">';
         cardContainer += '<div class="cardPadder cardPadder-square">';
@@ -63,6 +61,9 @@ function renderSelectServerItems(view, servers) {
         cardContainer += '</div>';
         cardContainer += '<div class="cardFooter">';
         cardContainer += '<div class="cardText cardTextCentered">' + escapeHtml(item.name) + '</div>';
+        if (item.address) {
+            cardContainer += '<div class="cardText cardTextCentered">' + escapeHtml(item.address) + '</div>';
+        }
         cardContainer += '</div></div></button>';
         return cardContainer;
     }).join('');
@@ -73,7 +74,6 @@ function renderSelectServerItems(view, servers) {
     }
 
     itemsContainer.innerHTML = html;
-    loading.hide();
 }
 
 function updatePageStyle(view, params) {
@@ -155,6 +155,12 @@ export default function (view, params) {
     }
 
     function onServerClick(server) {
+        if (server.Discovered) {
+            // Do not persist the transient discovery flag on a successful login.
+            const { Id, Name, LocalAddress, LastConnectionMode } = server;
+            connectToServer({ Id, Name, LocalAddress, LastConnectionMode });
+            return;
+        }
         const menuItems = [];
         menuItems.push({
             name: globalize.translate('Connect'),
@@ -189,36 +195,34 @@ export default function (view, params) {
         }
     }
 
-    function loadServers() {
-        loading.show();
-        ServerConnections.getAvailableServers().then(onServersRetrieved);
+    async function loadServers() {
+        if (refresh.disabled) return;
+        refresh.disabled = true;
+        try {
+            const available = await ServerConnections.getAvailableServers();
+            if (view.isConnected && !view.classList.contains('hide')) onServersRetrieved(available);
+        } finally {
+            refresh.disabled = false;
+        }
     }
 
-    let servers;
+    let servers = [];
+    const refresh = view.querySelector('.btnRefreshServers');
+    refresh.classList.toggle('hide', !canDiscoverServers());
+    refresh.addEventListener('click', loadServers);
     updatePageStyle(view, params);
-    view.addEventListener('viewshow', function (e) {
-        const isRestored = e.detail.isRestored;
+    view.addEventListener('viewshow', function () {
         libraryMenu.setTitle(null);
         libraryMenu.setTransparentMenu(true);
 
-        if (!isRestored) {
-            loadServers();
-        }
+        loadServers();
     });
     view.querySelector('.servers').addEventListener('click', function (e) {
         const card = dom.parentWithClass(e.target, 'card');
 
         if (card) {
-            const url = card.getAttribute('data-url');
-
-            if (url) {
-                appRouter.show(url);
-            } else {
-                const id = card.getAttribute('data-id');
-                onServerClick(servers.filter(function (s) {
-                    return s.Id === id;
-                })[0]);
-            }
+            const server = servers[Number(card.dataset.index)];
+            if (server) onServerClick(server);
         }
     });
 }

@@ -7,6 +7,7 @@ import { getBrandingOptionsQuery } from '@/apps/dashboard/features/branding/api/
 import { AppFeature } from 'constants/appFeature';
 import { getPublicUsersQuery } from '@/hooks/api/usePublicUsers';
 import { getQuickConnectEnabledQuery } from '@/hooks/useQuickConnect';
+import { discoverOAuth, oauthSupported, signInOAuth } from '@/lib/oauth';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 import { appHost } from 'components/apphost';
 import appSettings from 'scripts/settings/appSettings';
@@ -288,6 +289,47 @@ export default function (view, params) {
         Dashboard.selectServer();
     });
 
+    const oauthButton = view.querySelector('.btnOAuth');
+    const pending = view.querySelector('.oauthPending');
+    const cancel = view.querySelector('.btnCancelOAuth');
+    const message = pending.querySelector('.oauthMessage');
+    const code = pending.querySelector('.oauthCode');
+    let discovery;
+    let attempt;
+    let grant;
+
+    cancel.addEventListener('click', () => attempt?.abort());
+    oauthButton.addEventListener('click', async () => {
+        if (attempt || !grant) return;
+        // eslint-disable-next-line compat/compat -- Checked by oauthSupported before enabling the button.
+        const controller = new AbortController();
+        attempt = controller;
+        const timer = setTimeout(() => controller.abort(), 15 * 60 * 1000);
+        pending.classList.remove('hide');
+        oauthButton.classList.add('hide');
+        message.textContent = globalize.translate('OAuthWaiting');
+        code.textContent = '';
+        cancel.focus();
+        try {
+            const api = ServerConnections.getApi(params.serverid);
+            const result = await signInOAuth(api, grant, controller.signal, (uri, userCode) => {
+                message.textContent = globalize.translate('OAuthVisit', uri);
+                code.textContent = userCode;
+            });
+            if (!controller.signal.aborted) await onLoginSuccessful(result, getTargetUrl());
+        } catch {
+            if (!controller.signal.aborted) toast(globalize.translate('OAuthFailed'));
+        } finally {
+            clearTimeout(timer);
+            if (attempt === controller) {
+                attempt = undefined;
+                pending.classList.add('hide');
+                oauthButton.classList.remove('hide');
+                oauthButton.focus();
+            }
+        }
+    });
+
     view.addEventListener('viewshow', function () {
         loading.show();
         libraryMenu.setTransparentMenu(true);
@@ -297,6 +339,18 @@ export default function (view, params) {
         }
 
         const api = ServerConnections.getApi(params.serverid);
+
+        discovery?.abort();
+        oauthButton.classList.add('hide');
+        if (oauthSupported()) {
+            discovery = new AbortController();
+            const { signal } = discovery;
+            discoverOAuth(api.basePath, signal).then(config => {
+                if (signal.aborted) return;
+                grant = config;
+                oauthButton.classList.remove('hide');
+            }).catch(() => { /* Optional for servers without OAuth. */ });
+        }
 
         queryClient.query(getQuickConnectEnabledQuery(api))
             .then(enabled => {
@@ -340,6 +394,11 @@ export default function (view, params) {
         });
     });
     view.addEventListener('viewhide', function () {
+        discovery?.abort();
+        attempt?.abort();
+        attempt = undefined;
+        grant = undefined;
+        pending.classList.add('hide');
         libraryMenu.setTransparentMenu(false);
     });
 }

@@ -84,6 +84,11 @@ export declare global {
     }
 
     interface NativeShell {
+        oauth?: {
+            platform: 'desktop' | 'desktoptv' | 'ios' | 'android';
+            redirectUri?(state: string): Promise<string>;
+            authorize?(url: string, state: string, signal: AbortSignal): Promise<string>;
+        };
         AppHost: NativeShellAppHost;
         disableFullscreen?(): void;
         downloadFile?(item: NativeShellDownloadItem): void;

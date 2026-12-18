@@ -87,6 +87,8 @@ const config = {
                 },
                 'config.json',
                 'robots.txt',
+                'oauth-callback.html',
+                'oauth-callback.js',
                 {
                     from: 'touchicon*.png',
                     context: path.resolve(__dirname, 'node_modules/@jellyfin/ux-web/favicons'),

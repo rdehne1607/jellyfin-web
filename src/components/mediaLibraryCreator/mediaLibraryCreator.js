@@ -4,6 +4,7 @@
  * @module components/mediaLibraryCreator/mediaLibraryCreator
  */
 
+import { getEnvironmentApi } from '@jellyfin/sdk/lib/utils/api/environment-api';
 import escapeHtml from 'escape-html';
 import loading from '../loading/loading';
 import dialogHelper from '../dialogHelper/dialogHelper';
@@ -31,7 +32,8 @@ function onAddLibrary(e) {
         return false;
     }
 
-    if (pathInfos.length == 0) {
+    const dlg = dom.parentWithClass(this, 'dlg-librarycreator');
+    if (pathInfos.length === 0 && !dlg.dataset.defaultMediaLocation) {
         alert({
             text: globalize.translate('PleaseAddAtLeastOneFolder'),
             type: 'error'
@@ -42,7 +44,6 @@ function onAddLibrary(e) {
 
     isCreating = true;
     loading.show();
-    const dlg = dom.parentWithClass(this, 'dlg-librarycreator');
     const name = dlg.querySelector('#txtValue').value.trim();
     let type = dlg.querySelector('#selectCollectionType').value;
 
@@ -64,6 +65,9 @@ function onAddLibrary(e) {
 
     const libraryOptions = libraryoptionseditor.getLibraryOptions(dlg.querySelector('.libraryOptions'));
     libraryOptions.PathInfos = pathInfos;
+    if (pathInfos.length === 0) {
+        libraryOptions.EnableRealtimeMonitor = false;
+    }
     ServerConnections.currentApiClient().addVirtualFolder(name, type, currentOptions.refresh, libraryOptions).then(() => {
         hasChanges = true;
         isCreating = false;
@@ -154,6 +158,7 @@ function renderPaths(page) {
     const foldersHtml = pathInfos.map(getFolderHtml).join('');
     const folderList = page.querySelector('.folderList');
     folderList.innerHTML = foldersHtml;
+    page.querySelector('.defaultMediaLocation').classList.toggle('hide', !!foldersHtml || !page.dataset.defaultMediaLocation);
 
     if (foldersHtml) {
         folderList.classList.remove('hide');
@@ -186,6 +191,19 @@ function onRemoveClick(e) {
         return p.Path.toLowerCase() != locationLower;
     });
     renderPaths(dom.parentWithClass(button, 'dlg-librarycreator'));
+}
+
+async function loadDefaultMediaLocation(dlg) {
+    try {
+        const { data } = await getEnvironmentApi(ServerConnections.getApi()).getDrives();
+        const location = data.find(drive => drive.IsDefaultMediaLocation);
+        if (location?.Path && dlg.isConnected) {
+            dlg.dataset.defaultMediaLocation = location.Path;
+            renderPaths(dlg);
+        }
+    } catch {
+        // Keep the existing explicit folder picker when the server cannot advertise a default.
+    }
 }
 
 function onDialogClosed() {
@@ -224,6 +242,7 @@ export class MediaLibraryCreator {
             pathInfos = [];
             renderPaths(dlg);
             initLibraryOptions(dlg);
+            void loadDefaultMediaLocation(dlg);
         });
     }
 }

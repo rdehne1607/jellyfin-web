@@ -504,7 +504,7 @@ async function getPlaybackInfo(player, apiClient, item, deviceProfile, mediaSour
     return res.data;
 }
 
-function getOptimalMediaSource(apiClient, item, versions) {
+function getOptimalMediaSource(apiClient, item, versions, selectedId) {
     const promises = versions.map(function (v) {
         return supportsDirectPlay(apiClient, item, v);
     });
@@ -518,28 +518,16 @@ function getOptimalMediaSource(apiClient, item, versions) {
             versions[i].enableDirectPlay = results[i] || false;
         }
 
-        // Prefer the played item's own source, transcoding it if needed, over another version
-        const ownSource = versions.find(v => v.Id === item.Id);
+        // A specifically requested version takes precedence over automatic selection.
+        const selected = versions.find(v => v.Id === selectedId);
+        const own = versions.find(v => v.Id === item.Id);
+        const prefer = predicate => (own && predicate(own)) ? own : versions.find(predicate);
 
-        if (ownSource && (ownSource.enableDirectPlay || ownSource.SupportsDirectStream || ownSource.SupportsTranscoding)) {
-            return ownSource;
-        }
-
-        let optimalVersion = versions.filter(function (v) {
-            return v.enableDirectPlay;
-        })[0];
-
-        if (!optimalVersion) {
-            optimalVersion = versions.filter(function (v) {
-                return v.SupportsDirectStream;
-            })[0];
-        }
-
-        optimalVersion = optimalVersion || versions.filter(function (s) {
-            return s.SupportsTranscoding;
-        })[0];
-
-        return optimalVersion || versions[0];
+        return selected
+            || prefer(v => v.enableDirectPlay || v.SupportsDirectPlay)
+            || prefer(v => v.SupportsDirectStream)
+            || prefer(v => v.SupportsTranscoding)
+            || versions[0];
     });
 }
 
@@ -1414,7 +1402,8 @@ export class PlaybackManager {
                 let promise;
                 if (options.enableAutomaticBitrateDetection) {
                     appSettings.enableAutomaticBitrateDetection(endpointInfo.IsInNetwork, mediaType, true);
-                    promise = bitrateTest.detectBitrate(api, true);
+                    promise = bitrateTest.detectBitrate(api, true)
+                        .catch(() => getSavedMaxStreamingBitrate(apiClient, mediaType));
                 } else {
                     appSettings.enableAutomaticBitrateDetection(endpointInfo.IsInNetwork, mediaType, false);
                     promise = Promise.resolve(options.maxBitrate);
@@ -2637,7 +2626,7 @@ export class PlaybackManager {
                     return apiClient.getEndpointInfo()
                         .then((endpointInfo) => {
                             if ((mediaType === 'Video' || mediaType === 'Audio') && appSettings.enableAutomaticBitrateDetection(endpointInfo.IsInNetwork, mediaType)) {
-                                return bitrateTest.detectBitrate(api)
+                                return bitrateTest.detectBitrate(api, true)
                                     .then((bitrate) => {
                                         appSettings.maxStreamingBitrate(endpointInfo.IsInNetwork, mediaType, bitrate);
                                         return bitrate;
@@ -3034,7 +3023,7 @@ export class PlaybackManager {
 
             return getPlaybackInfo(player, apiClient, item, deviceProfile, mediaSourceId, null, options).then(function (playbackInfoResult) {
                 if (validatePlaybackInfoResult(self, playbackInfoResult)) {
-                    return getOptimalMediaSource(apiClient, item, playbackInfoResult.MediaSources).then(function (mediaSource) {
+                    return getOptimalMediaSource(apiClient, item, playbackInfoResult.MediaSources, mediaSourceId).then(function (mediaSource) {
                         if (mediaSource) {
                             // Remember whether alternate versions exists
                             mediaSource.hasAlternateVersions = playbackInfoResult.MediaSources.length > 1

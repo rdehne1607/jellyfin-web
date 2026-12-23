@@ -14,7 +14,7 @@ const api = {
 } as Api;
 const metadata = {
     resource, authorization_servers: [ issuer ], scopes_supported: [ 'openid', 'jellyfin' ],
-    jellyfin_client_ids: { web: 'browser', desktop: 'desktop', desktoptv: 'tv' }
+    jellyfin_client_ids: { web: 'browser', desktop: 'desktop', ios: 'ios', android: 'android', desktoptv: 'tv' }
 };
 const provider = {
     issuer, token_endpoint: issuer + '/token', authorization_endpoint: issuer + '/authorize',
@@ -52,12 +52,15 @@ describe('OAuth sign-in', () => {
         await expect(discoverOAuth('http://media.example', signal)).rejects.toThrow();
     });
 
-    it('sends the PKCE verifier only to the token endpoint and exchanges the user grant with Jellyfin', async () => {
+    it.each([
+        [ 'desktop', 'http://127.0.0.1:8888/oauth/callback' ],
+        [ 'ios', 'org.jellyfin.expo:/oauth/callback' ],
+        [ 'android', 'org.jellyfin.mobile://oauth/callback' ]
+    ])('uses a bound S256 verifier for %s', async (platform, redirect) => {
         const fetch = fixture(metadata, provider, tokens, { ServerId: 'server' });
-        const redirect = 'http://127.0.0.1:8888/oauth/callback';
         let params = new URLSearchParams();
         vi.stubGlobal('NativeShell', { oauth: {
-            platform: 'desktop', redirectUri: () => redirect,
+            platform, redirectUri: () => redirect,
             authorize: (url: string) => {
                 params = new URL(url).searchParams;
                 return redirect + '?code=one&state=' + params.get('state');
@@ -68,6 +71,7 @@ describe('OAuth sign-in', () => {
         expect(result.ServerId).toBe('server');
         expect(params.get('code_challenge_method')).toBe('S256');
         expect(params.get('nonce')).toHaveLength(43);
+        expect(params.get('client_id')).toBe(platform);
         expect(params.get('code_verifier')).toBeNull();
         const form = fetch.mock.calls[2][1]?.body as URLSearchParams;
         const verifier = form.get('code_verifier') as string;

@@ -101,8 +101,9 @@ export function onServerChanged(_userId, _accessToken, apiClient) {
     ServerConnections.setLocalApiClient(apiClient);
 }
 
-export function logout() {
-    ServerConnections.logout().then(function () {
+function localLogout() {
+    sessionStorage.setItem('jellyfin.oidc.attempted', '1');
+    return ServerConnections.logout().then(function () {
         // Clear the query cache
         queryClient.clear();
         // Reset cached views
@@ -115,6 +116,69 @@ export function logout() {
         }
     });
 }
+
+// Only the same-origin web client owns the Keycloak browser session.
+// Native devices can be paired through a different browser.
+function browserSession() {
+    if (window.NativeShell?.oauth) return null;
+    const client = ServerConnections.currentApiClient();
+    if (client?.serverAddress()?.replace(/\/$/, '') !== location.origin) return null;
+    return client.accessToken() || null;
+}
+
+function sessionRequest(action, token) {
+    return fetch('/Users/OAuth/' + action, {
+        method: 'POST', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+        headers: { Authorization: 'MediaBrowser Token="' + token + '"' },
+        signal: AbortSignal.timeout(12000)
+    });
+}
+
+export async function logout() {
+    const token = browserSession();
+    if (!token) return localLogout();
+    try {
+        const response = await sessionRequest('Logout', token);
+        if (token !== browserSession()) return;
+        if (response.status === 401 || response.status === 404) return localLogout();
+        if (!response.ok) throw new Error();
+        const { endpoint, fields } = await response.json();
+        if (new URL(endpoint).protocol !== 'https:' || !fields.id_token_hint || token !== browserSession()) throw new Error();
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = endpoint;
+        for (const [name, value] of Object.entries(fields)) {
+            const field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = name;
+            field.value = value;
+            form.appendChild(field);
+        }
+        sessionStorage.setItem('jellyfin.oidc.attempted', '1');
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
+    } catch {
+        toast('Keycloak sign-out could not start. Signing out of Jellyfin on this device.');
+        if (token === browserSession()) return localLogout();
+    }
+}
+
+let checkingSession = false;
+async function checkSession() {
+    if (checkingSession || document.hidden) return;
+    checkingSession = true;
+    try {
+        const token = browserSession();
+        if (!token) return;
+        const r = await sessionRequest('Session', token);
+        if (r.status === 401 && token === browserSession()) await localLogout();
+    } catch { /* Network failures do not imply logout. */ }
+    finally { checkingSession = false; }
+}
+window.addEventListener('pageshow', checkSession);
+document.addEventListener('visibilitychange', checkSession);
+window.setInterval(checkSession, 15000);
 
 export function getPluginUrl(name) {
     return `configurationpage?name=${encodeURIComponent(name)}`;

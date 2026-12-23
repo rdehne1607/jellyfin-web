@@ -349,6 +349,13 @@ export default function (view, params) {
                 if (signal.aborted) return;
                 grant = config;
                 oauthButton.classList.remove('hide');
+                if (config.automatic) {
+                    const saved = JSON.parse(sessionStorage.getItem('jellyfin.oidc.pending') || 'null');
+                    const recovery = new URLSearchParams(window.location.search).get('local') === '1';
+                    if (!recovery && (saved?.callback || !sessionStorage.getItem('jellyfin.oidc.attempted'))) {
+                        oauthButton.click();
+                    }
+                }
             }).catch(() => { /* Optional for servers without OAuth. */ });
         }
 

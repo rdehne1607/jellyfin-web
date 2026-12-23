@@ -12,6 +12,7 @@ interface Grant {
     tokenUrl: string
     authorizeUrl: string
     requireIssuer: boolean
+    automatic: boolean
 }
 
 interface TokenResponse {
@@ -71,6 +72,7 @@ export async function discoverOAuth(address: string, signal: AbortSignal): Promi
         scope: metadata.scopes_supported.join(' '),
         tokenUrl: https(provider.token_endpoint).href,
         authorizeUrl: https(tv ? provider.device_authorization_endpoint : provider.authorization_endpoint).href,
+        automatic: metadata.jellyfin_auto_login === true && platform === 'web' && resource === window.location.origin,
         requireIssuer: provider.authorization_response_iss_parameter_supported === true
     };
 }
@@ -114,6 +116,44 @@ function readCode(callback: string, redirect: string, state: string, grant: Gran
 
 async function authorizationCode(grant: Grant, signal: AbortSignal) {
     const native = window.NativeShell?.oauth;
+    // Automatic entry cannot rely on browser popup permission.
+    if (grant.automatic) {
+        const key = 'jellyfin.oidc.pending';
+        const saved = sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        const redirect = grant.resource + '/web/oauth-callback.html';
+        if (saved) {
+            const prior = JSON.parse(saved);
+            if (prior.callback) {
+                if (prior.expires <= Date.now() || prior.client !== grant.clientId || prior.issuer !== grant.issuer) throw invalid();
+                const code = readCode(prior.callback, redirect, prior.state, grant);
+                const body = new URLSearchParams({
+                    grant_type: 'authorization_code', code, redirect_uri: redirect, client_id: grant.clientId,
+                    code_verifier: prior.verifier, resource: grant.resource
+                });
+                const result = await request(grant.tokenUrl, signal, { method: 'POST', body });
+                if (!result.ok) throw invalid();
+                return { tokens: await result.json() as TokenResponse, nonce: prior.nonce as string };
+            }
+        }
+        const verifier = randomValue();
+        const state = randomValue();
+        const nonce = randomValue();
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+        if (signal.aborted) throw invalid();
+        const target = new URL(grant.authorizeUrl);
+        target.search = new URLSearchParams({
+            response_type: 'code', client_id: grant.clientId, redirect_uri: redirect, scope: grant.scope,
+            resource: grant.resource, state, nonce, code_challenge: base64Url(new Uint8Array(digest)), code_challenge_method: 'S256'
+        }).toString();
+        sessionStorage.setItem(key, JSON.stringify({
+            verifier, state, nonce, issuer: grant.issuer, client: grant.clientId,
+            expires: Date.now() + 900000, returnTo: window.location.href
+        }));
+        sessionStorage.setItem('jellyfin.oidc.attempted', '1');
+        window.location.replace(target.href);
+        return new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(invalid()), { once: true }));
+    }
     // Reserve the window during the user gesture, before asynchronous hashing.
     const popup = native ? null : window.open('about:blank', '_blank', 'popup,width=560,height=740');
     if (popup) popup.opener = null;
